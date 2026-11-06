@@ -1934,7 +1934,7 @@ dialog::backdrop {
 
 
 /* A setting's downloads sit under it, lined up with its label. */
-.check-field + .asset-table {
+.check-field + .setting-downloads {
   margin-top: -12px;
   padding-left: 30px;
 }

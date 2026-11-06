@@ -365,6 +365,9 @@ context.settings.capabilities.models.software = {present: false, status: "idle",
 const offered = vm.runInContext("settingsPage()", context);
 assert.match(offered, /data-action="fetch-software"/);
 assert.match(offered, /After step 1/);
+// Only downloads that belong to the setting above them are indented under it.
+assert.match(offered, /asset-table setting-downloads"><table><caption>Downloads for refinement/);
+assert.doesNotMatch(offered, /setting-downloads"><table><caption>Speech model/);
 assert.match(offered, /1\. PyTorch and WhisperX/);
 assert.match(offered, /Needs the two downloads below/);
 assert.doesNotMatch(offered, /\(unavailable\)/);

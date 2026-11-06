@@ -778,7 +778,7 @@ function saveActions() {
 }
 // One control per row, whose label is the state: Download, Select, Active. A model is
 // selectable only once it is on disk, so no job ever waits on a download.
-function assetTable(caption, rows, note) {
+function assetTable(caption, rows, note, belongsToSetting = false) {
   const body = rows
     .map(
       ([label, size, action]) =>
@@ -786,7 +786,7 @@ function assetTable(caption, rows, note) {
         `<td class="asset-state">${action}</td></tr>`,
     )
     .join("");
-  return `<div class="wide asset-table"><table><caption>${esc(caption)}</caption><tbody>${body}</tbody></table>${
+  return `<div class="wide asset-table${belongsToSetting ? " setting-downloads" : ""}"><table><caption>${esc(caption)}</caption><tbody>${body}</tbody></table>${
     note ? `<small>${esc(note)}</small>` : ""
   }</div>`;
 }
@@ -842,7 +842,7 @@ function refinementDownloads(software, alignment, available) {
     : needSoftware
       ? "PyTorch and WhisperX go into Crowbarr's data folder and need about 900 MB of disk space."
       : "";
-  return assetTable("Downloads for refinement", rows, note);
+  return assetTable("Downloads for refinement", rows, note, true);
 }
 function refreshSaveActions() {
   const bar = document.querySelector(".save-bar");
