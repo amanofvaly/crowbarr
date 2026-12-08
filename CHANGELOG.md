@@ -96,7 +96,7 @@ release with split versioning requeues nothing.
 `APPLICATION_VERSION`. Identifies a published release. Changing it alone never
 re-audits anything.
 
-### 0.4.16
+### 0.4.17
 
 - Fix queue lookups that could stall processing and cause library scans to fail with “database is locked” on large Sonarr and Radarr libraries.
 - Keep the speech model table aligned with the other settings and indent only the downloads for refinement.

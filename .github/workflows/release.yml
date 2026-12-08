@@ -312,6 +312,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Build the in-app update files
         env:
           VERSION: ${{ needs.release-version.outputs.version }}
