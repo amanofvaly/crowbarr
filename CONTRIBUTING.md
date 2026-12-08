@@ -29,6 +29,7 @@ Every version bump requires an entry in `CHANGELOG.md` under the corresponding v
 ## Releases & Packaging
 
 - Pushing a new `APPLICATION_VERSION` to `main` triggers the release workflow (builds native packages/containers and creates tags/releases). Do not create release tags manually.
+- Build failures can retry the same version. The workflow uploads verified assets to a draft and publishes the Git tag with the release. If publishing succeeded but deployment promotion failed, the next run uses the image digests attached to that release.
 - For packaging changes, run the Release workflow with `verify_only` on your branch to validate native dependencies before release.
 
 ## Security & UI

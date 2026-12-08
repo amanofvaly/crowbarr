@@ -11,6 +11,8 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 UPDATE_MANIFEST = "crowbarr-update.json"
+IMAGE_MANIFEST = "crowbarr-images.json"
+IMAGE_VARIANTS = ("cpu-amd64", "cuda-amd64")
 UPDATE_WHEEL = re.compile(r"crowbarr-[0-9]+\.[0-9]+\.[0-9]+-py3-none-any\.whl")
 
 
@@ -82,15 +84,33 @@ def verify_assets(directory):
 
 def verify_digests(directory):
     directory = Path(directory)
-    expected = {"cpu-amd64", "cuda-amd64"}
-    if {p.name for p in directory.iterdir()} != expected:
+    if {p.name for p in directory.iterdir()} != set(IMAGE_VARIANTS):
         raise ValueError("Missing or unexpected image verification results")
     image = "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower()
-    for name in expected:
+    for name in IMAGE_VARIANTS:
         ref = (directory / name).read_text().strip()
         if not re.fullmatch(re.escape(image) + r"@sha256:[a-f0-9]{64}", ref):
             raise ValueError(f"Invalid verified image digest: {name}")
         command("docker", "buildx", "imagetools", "inspect", ref)
+
+
+def image_manifest(directory, output):
+    images = {name: (Path(directory) / name).read_text().strip() for name in IMAGE_VARIANTS}
+    manifest = {"commit": os.environ["GITHUB_SHA"], "images": images}
+    (Path(output) / IMAGE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def read_image_manifest(path, commit, output):
+    manifest = json.loads(Path(path).read_text())
+    if manifest.get("commit") != commit:
+        raise ValueError("Published image manifest belongs to a different commit")
+    images = manifest["images"]
+    if set(images) != set(IMAGE_VARIANTS):
+        raise ValueError("Published image manifest has missing or unexpected variants")
+    output = Path(output)
+    output.mkdir()
+    for name in IMAGE_VARIANTS:
+        (output / name).write_text(images[name] + "\n")
 
 
 def version_image(tag, *digest_files):
@@ -164,6 +184,7 @@ def verify_update_files(directory, names):
 
 def manifests(version, output, source=Path(".")):
     version_tuple(version)
+    source = Path(source)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     for name in ("compose.yaml", "compose.cuda.yaml", "compose.extra-media.yaml"):

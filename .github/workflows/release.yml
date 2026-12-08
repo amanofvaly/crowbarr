@@ -1,12 +1,8 @@
 name: Release
 
-# A release is wanted whenever main selects a version that has no published release.
-# Starting only when version.py changes meant one failed run (a flaky test, a registry
-# outage) left the release undone until someone started it by hand. Every push and a
-# periodic schedule now try again, and the check job ends the run at once when the
-# version is already published. A push to main is released only after the Tests workflow
-# has passed on that exact commit, so the tests run once. The schedule and manual runs
-# have no Tests run to wait for, so they run the tests themselves.
+# Builds can retry the same version until its verified draft is published.
+# Published versions can resume channel promotion from their recorded image digests.
+# Pushes require Tests on the exact commit. Scheduled and manual builds run Tests here.
 on:
   workflow_run:
     workflows: [Tests]
@@ -32,14 +28,18 @@ concurrency:
 
 jobs:
   check:
-    name: Check for an unpublished version
+    name: Check release status
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       pending: ${{ steps.check.outputs.pending }}
+      promote: ${{ steps.check.outputs.promote }}
+      version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,13 +67,22 @@ jobs:
           fi
           version="$(sed -n 's/^APPLICATION_VERSION = "\(.*\)"/\1/p' crowbarr/version.py)"
           test -n "$version"
-          # A draft is an interrupted publish, so it still counts as pending.
-          draft="$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo missing)"
-          if [[ "$draft" == false ]]; then
-            echo "Release v$version is already published."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases")"
+          if jq -e --arg tag "v$version" 'any(.[][]; .tag_name == $tag and .draft == false)' <<< "$releases" >/dev/null; then
             echo "pending=false" >> "$GITHUB_OUTPUT"
+            promotion_needed=true
+            release_branch="$(git ls-remote origin refs/heads/release)"
+            if [[ -n "$release_branch" ]]; then
+              git fetch origin refs/heads/release
+              tag_commit="$(git rev-list -n 1 "refs/tags/v$version")"
+              if git show FETCH_HEAD:release.json | jq -e --arg version "$version" --arg commit "$tag_commit" \
+                '.version == $version and .commit == $commit' >/dev/null; then
+                promotion_needed=false
+              fi
+            fi
+            echo "promote=$promotion_needed" >> "$GITHUB_OUTPUT"
           else
-            echo "Release v$version is not published yet."
             echo "pending=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -94,56 +103,20 @@ jobs:
       && (github.ref == 'refs/heads/main' || inputs.verify_only == true) }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      series: ${{ steps.version.outputs.series }}
-      tag: ${{ steps.version.outputs.tag }}
-      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERIFY_ONLY: ${{ inputs.verify_only }}
         run: |
           version="$(python -c 'from crowbarr.version import APPLICATION_VERSION; print(APPLICATION_VERSION)')"
-          tag="v$version"
-          if [[ "$VERIFY_ONLY" == true ]]; then
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-            echo "series=${version%.*}" >> "$GITHUB_OUTPUT"
-            echo "tag=$tag" >> "$GITHUB_OUTPUT"
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          python packaging/release_tools.py guard
-          publish=false
-          git fetch --tags
-          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
-            tagged_commit="$(git rev-list -n 1 "$tag")"
-            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
-              echo "::error::Release $tag already points to $tagged_commit; bump APPLICATION_VERSION for $GITHUB_SHA."
-              exit 1
-            fi
-            publish=true
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$tag" -m "Crowbarr $version"
-            git push origin "$tag"
-            publish=true
-          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "series=${version%.*}" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
   image:
     # `tests` is skipped when the Tests workflow already passed. A plain condition would
     # inherit that skip from this job's ancestors, so every job here checks results itself.
-    if: ${{ !cancelled() && needs.release-version.result == 'success' && needs.release-version.outputs.publish == 'true' }}
+    if: ${{ !cancelled() && needs.release-version.result == 'success' }}
     needs: release-version
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -169,6 +142,7 @@ jobs:
           sudo docker image prune -af
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
+        if: inputs.verify_only != true
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -197,6 +171,7 @@ jobs:
           done
           exit 1
       - name: Push verified candidate and record digest
+        if: inputs.verify_only != true
         env:
           VARIANT: ${{ matrix.variant }}
         run: |
@@ -208,6 +183,7 @@ jobs:
           mkdir -p digests
           echo "$image@$digest" > "digests/$VARIANT"
       - uses: actions/upload-artifact@v4
+        if: inputs.verify_only != true
         with:
           name: digest-${{ matrix.variant }}
           path: digests/*
@@ -215,7 +191,7 @@ jobs:
 
   native-linux:
     name: Build Linux x86_64 package
-    if: ${{ !cancelled() && needs.release-version.result == 'success' && needs.release-version.outputs.publish == 'true' }}
+    if: ${{ !cancelled() && needs.release-version.result == 'success' }}
     needs: release-version
     runs-on: ubuntu-22.04
     permissions:
@@ -275,6 +251,14 @@ jobs:
               sleep 1
             done
             exit 1'
+      - name: Build the in-app update files
+        env:
+          VERSION: ${{ needs.release-version.outputs.version }}
+        run: |
+          python -m pip wheel --no-deps --wheel-dir release-assets .
+          python packaging/release_tools.py update-manifest "$VERSION" \
+            "release-assets/crowbarr-$VERSION-py3-none-any.whl" release-assets
+          python packaging/release_tools.py verify-assets release-assets
       - uses: actions/upload-artifact@v4
         with:
           name: native-linux
@@ -286,7 +270,6 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.release-version.result == 'success'
       && needs.image.result == 'success' && needs.native-linux.result == 'success'
-      && needs.release-version.outputs.publish == 'true'
       && github.ref == 'refs/heads/main' && inputs.verify_only != true }}
     needs: [release-version, image, native-linux]
     runs-on: ubuntu-latest
@@ -315,14 +298,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build the in-app update files
-        env:
-          VERSION: ${{ needs.release-version.outputs.version }}
-        run: |
-          python -m pip wheel --no-deps --wheel-dir release-assets .
-          python packaging/release_tools.py update-manifest "$VERSION" \
-            "release-assets/crowbarr-$VERSION-py3-none-any.whl" release-assets
-      - name: Verify all assets and reject stale runs before promotion
+      - name: Verify and publish the draft
         env:
           VERSION: ${{ needs.release-version.outputs.version }}
         run: |
@@ -330,41 +306,80 @@ jobs:
           python packaging/release_tools.py verify-assets release-assets
           python packaging/release_tools.py verify-digests digests
           python packaging/release_tools.py manifests "$VERSION" deploy-files
-      - name: Publish immutable version references
-        env:
-          VERSION: ${{ needs.release-version.outputs.version }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          python packaging/release_tools.py version-image "$image:$VERSION" digests/cpu-amd64
-          python packaging/release_tools.py version-image "$image:$VERSION-cuda" digests/cuda-amd64
-          docker buildx imagetools inspect "$image:$VERSION"
-          docker buildx imagetools inspect "$image:$VERSION-cuda"
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release-version.outputs.tag }}
-          RELEASE_VERSION: ${{ needs.release-version.outputs.version }}
-        run: |
-          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --generate-notes --title "Crowbarr $RELEASE_VERSION"
+          python packaging/release_tools.py image-manifest digests release-assets
+          tag="v$VERSION"
+          git fetch --tags origin
+          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+            if [[ "$(git rev-list -n 1 "refs/tags/$tag")" != "$GITHUB_SHA" ]]; then
+              echo "::error::Existing tag $tag points to another commit. Inspect the old release attempt before retrying."
+              exit 1
+            fi
           fi
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded-assets
-          python packaging/release_tools.py verify-assets downloaded-assets
+          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases")"
+          state="$(jq -r --arg tag "$tag" '.[][] | select(.tag_name == $tag) | .draft' <<< "$releases")"
+          case "$state" in
+            false)
+              # The previous attempt already published. Promotion reads its original assets.
+              exit 0
+              ;;
+            true)
+              gh release edit "$tag" --draft --target "$GITHUB_SHA"
+              ;;
+            "")
+              gh release create "$tag" --draft --target "$GITHUB_SHA" --generate-notes --title "Crowbarr $VERSION"
+              ;;
+          esac
+          gh release upload "$tag" release-assets/* --clobber
+          gh release download "$tag" --dir downloaded-assets
           diff -r release-assets downloaded-assets
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-      - name: Promote channels only after all assets succeeded
-        env:
-          VERSION: ${{ needs.release-version.outputs.version }}
-          SERIES: ${{ needs.release-version.outputs.series }}
+          python packaging/release_tools.py guard
+          if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
+            echo "::error::main has moved on from this build. The newer commit will publish its own assets."
+            exit 1
+          fi
+          gh release edit "$tag" --draft=false --latest
+
+  promote:
+    name: Promote published assets
+    needs: [check, publish]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.verify_only != true
+      && (needs.publish.result == 'success' || needs.check.outputs.promote == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Load and promote the published images
         run: |
           python packaging/release_tools.py guard
+          tag="v$VERSION"
+          git fetch --tags origin
+          commit="$(git rev-list -n 1 "refs/tags/$tag")"
+          git worktree add --detach release-source "$commit"
+          gh release download "$tag" --pattern crowbarr-images.json
+          python packaging/release_tools.py read-image-manifest crowbarr-images.json "$commit" digests
+          python packaging/release_tools.py verify-digests digests
+          GITHUB_SHA="$commit" python packaging/release_tools.py manifests "$VERSION" deploy-files release-source
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker buildx imagetools create -t "$image:$SERIES" -t "$image:latest" "$image:$VERSION"
-          docker buildx imagetools create -t "$image:$SERIES-cuda" -t "$image:latest-cuda" "$image:$VERSION-cuda"
+          series="${VERSION%.*}"
+          python packaging/release_tools.py version-image "$image:$VERSION" digests/cpu-amd64
+          python packaging/release_tools.py version-image "$image:$VERSION-cuda" digests/cuda-amd64
+          python packaging/release_tools.py guard
+          docker buildx imagetools create -t "$image:$series" -t "$image:latest" "$image:$VERSION"
+          docker buildx imagetools create -t "$image:$series-cuda" -t "$image:latest-cuda" "$image:$VERSION-cuda"
       - name: Generate release-only GitOps branch
-        env:
-          VERSION: ${{ needs.release-version.outputs.version }}
         run: |
           python packaging/release_tools.py guard
           if git ls-remote --exit-code origin refs/heads/release; then
