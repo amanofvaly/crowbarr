@@ -885,8 +885,6 @@ def process(
                 )
             if not verdict["accepted"]:
                 issues.append(f"Retimed subtitle withheld because {verdict['reason']}")
-            if settings.high_accuracy:
-                issues.append("High Accuracy keeps retimed subtitles held for review")
         report.update(
             {
                 "mode": "authored_timing" if original else "generated",

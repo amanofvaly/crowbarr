@@ -176,16 +176,18 @@ def test_a_generated_subtitle_is_built_from_a_second_filtered_hearing(feature, t
     assert len(calls) == 2
 
 
-def test_with_it_on_a_retimed_subtitle_waits_for_review(feature, tmp_path):
+def test_with_it_on_a_passing_retimed_subtitle_is_published(feature, tmp_path):
     cues, words = film(MINUTES)
     late = [Cue(c.start + 5, c.end + 5, c.text) for c in cues]
     feature.with_suffix(".en.srt").write_text(render_srt(late))
     transcriber, _ = hearing(words)
     settings, db, job = queued_on(feature, tmp_path)
     result = process(job, settings, db.path.parent, db, transcriber, alignment_stub)
-    assert result["state"] == "review"
-    assert any("held for review" in issue for issue in json.loads(result["report"])["issues"])
-    assert not feature.with_suffix(".crowbarr.en.srt").exists()
+    assert result["state"] == "completed"
+    report = json.loads(result["report"])
+    assert report["audit"]["after"]["decision"] == "pass"
+    assert not report["issues"]
+    assert feature.with_suffix(".crowbarr.en.srt").exists()
 
 
 def covered_by_a_sample(windows, first, last):

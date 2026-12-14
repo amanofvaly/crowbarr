@@ -96,6 +96,10 @@ release with split versioning requeues nothing.
 `APPLICATION_VERSION`. Identifies a published release. Changing it alone never
 re-audits anything.
 
+### 0.4.18
+
+- High Accuracy now publishes retimed subtitles automatically when they pass the usual checks.
+
 ### 0.4.17
 
 - Fix queue lookups that could stall processing and cause library scans to fail with “database is locked” on large Sonarr and Radarr libraries.
