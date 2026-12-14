@@ -213,15 +213,20 @@ def manifests(version, output, source=Path(".")):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "action",
-        choices=["guard", "verify-assets", "verify-digests", "manifests", "version-image", "update-manifest"],
-    )
+    actions = {
+        "guard": guard,
+        "verify-assets": verify_assets,
+        "verify-digests": verify_digests,
+        "manifests": manifests,
+        "version-image": version_image,
+        "update-manifest": update_manifest,
+        "image-manifest": image_manifest,
+        "read-image-manifest": read_image_manifest,
+    }
+    parser.add_argument("action", choices=actions)
     parser.add_argument("arguments", nargs="*")
     args = parser.parse_args()
-    {"guard": guard, "verify-assets": verify_assets, "verify-digests": verify_digests,
-     "manifests": manifests, "version-image": version_image,
-     "update-manifest": update_manifest}[args.action](*args.arguments)
+    actions[args.action](*args.arguments)
 
 
 if __name__ == "__main__":

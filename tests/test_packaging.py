@@ -101,11 +101,15 @@ def test_promotion_reuses_only_the_digests_of_the_published_commit(tmp_path, mon
     digests.mkdir()
     for name, char in [("cpu-amd64", "a"), ("cuda-amd64", "b")]:
         (digests / name).write_text(f"ghcr.io/example/app@sha256:{char * 64}\n")
-    release_tools.image_manifest(digests, tmp_path)
+    cli = [sys.executable, str(ROOT / "packaging/release_tools.py")]
+    subprocess.run([*cli, "image-manifest", str(digests), str(tmp_path)], check=True)
     manifest = tmp_path / release_tools.IMAGE_MANIFEST
     with pytest.raises(ValueError, match="different commit"):
         release_tools.read_image_manifest(manifest, "different-commit", tmp_path / "retry")
-    release_tools.read_image_manifest(manifest, "published-commit", tmp_path / "retry")
+    subprocess.run(
+        [*cli, "read-image-manifest", str(manifest), "published-commit", str(tmp_path / "retry")],
+        check=True,
+    )
     for path in digests.iterdir():
         assert (tmp_path / "retry" / path.name).read_bytes() == path.read_bytes()
 
