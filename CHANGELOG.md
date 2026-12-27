@@ -96,6 +96,14 @@ release with split versioning requeues nothing.
 `APPLICATION_VERSION`. Identifies a published release. Changing it alone never
 re-audits anything.
 
+### 0.4.19
+
+- Bazarr alternatives are no longer downloaded more than once each. Repeats used up the attempt limit and led to generated subtitles while other alternatives were left untried.
+- Subtitles whose release name is for another film are no longer downloaded, and file hash matches are tried last after one has failed.
+- A subtitle Bazarr downloaded for Crowbarr is deleted if the audit rejects it. A copy is kept in Crowbarr's data folder. Subtitles that were already there are not touched.
+- The dashboard names films and shows skipped because Radarr or Sonarr does not monitor them.
+- Plex switches to a subtitle Crowbarr publishes when a different one in the same language was selected.
+
 ### 0.4.18
 
 - High Accuracy now publishes retimed subtitles automatically when they pass the usual checks.
