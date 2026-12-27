@@ -593,6 +593,7 @@ class Database:
 
     def update(self, job_id: int, *, expected_generation: int | None = None, **values) -> bool:
         allowed = {
+            "signature",
             "state",
             "stage",
             "ready",

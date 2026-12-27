@@ -99,6 +99,31 @@ def plex_activity(connection: Connection) -> list[dict]:
         ]
 
 
+def _select_subtitle(client, url: str, part, stream) -> bool:
+    """Switch Plex from the replaced subtitle to this one. Both have the same name there.
+
+    Nothing is selected when subtitles are off for this video, or when the subtitle in
+    use is in another language.
+    """
+    current = next(
+        (s for s in part.findall("Stream") if s.get("streamType") == "3" and s.get("selected") == "1"), None
+    )
+    if (
+        current is None
+        or current.get("id") == stream.get("id")
+        or current.get("languageCode") != stream.get("languageCode")
+        or not (part.get("id") or "").isdigit()
+    ):
+        return False
+    try:
+        client.put(
+            url + f"/library/parts/{part.get('id')}", params={"subtitleStreamID": stream.get("id"), "allParts": 1}
+        ).raise_for_status()
+    except httpx.HTTPError:
+        return False  # the subtitle is published either way
+    return True
+
+
 def deliver_plex(
     connection: Connection, media: str, output: str, mappings: list, timeout: float = 30
 ) -> dict:
@@ -186,6 +211,8 @@ def deliver_plex(
                             and attrs["forced"] in {None, "0"}
                             and attrs["hearingImpaired"] in {None, "0"}
                         )
+                        if valid and _select_subtitle(client, connection.url, part, stream):
+                            attrs["selected"] = "1"
                         return {
                             "state": "discovered" if valid else "review",
                             "rating_key": item_key,

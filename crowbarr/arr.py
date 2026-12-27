@@ -68,6 +68,7 @@ class ArrClient:
         if not connection.url or not connection.api_key:
             raise ValueError("Both service URL and API key are required for library sync")
         self.provider, self.connection = provider, connection
+        self.skipped: list[str] = []  # titles with files that monitored_only leaves out
         self.client = httpx.Client(
             timeout=20,
             follow_redirects=False,
@@ -141,9 +142,10 @@ class ArrClient:
     def _radarr(self) -> list[ManagedFile]:
         result = []
         for movie in self.get_list("movie"):
-            if self.connection.monitored_only and not movie.get("monitored", False):
-                continue
             if not movie.get("hasFile", False):
+                continue
+            if self.connection.monitored_only and not movie.get("monitored", False):
+                self.skipped.append(movie.get("title", ""))
                 continue
             file = movie.get("movieFile")
             if not isinstance(file, dict) or not file.get("id"):
@@ -155,6 +157,8 @@ class ArrClient:
         result = []
         for series in self.get_list("series"):
             if self.connection.monitored_only and not series.get("monitored", False):
+                if (series.get("statistics") or {}).get("episodeFileCount"):
+                    self.skipped.append(series.get("title", ""))
                 continue
             files = self.get_list("episodefile", seriesId=series["id"])
             episodes = self.get_list("episode", seriesId=series["id"]) if files else []

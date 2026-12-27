@@ -244,6 +244,19 @@ def prepare_and_restore(
     return prepared, errors, restored
 
 
+def skipped_message(provider: str, titles: list[str]) -> str:
+    if not titles:
+        return ""
+    kind = "film" if provider == "radarr" else "show"
+    one = len(titles) == 1
+    names = ", ".join(sorted(titles)[:3]) + (f" and {len(titles) - 3} more" if len(titles) > 3 else "")
+    return (
+        f"{len(titles)} {kind}{'' if one else 's'} not checked because {provider.title()} does not monitor "
+        f"{'it' if one else 'them'}: {names}. To include {'it' if one else 'them'}, turn off Only monitored "
+        "in Settings → Connections."
+    )
+
+
 def scan_arr(settings: Settings, db: Database, client_factory=ArrClient) -> int:
     total, seen = 0, set()
     carried, carry_token = db.carried_fingerprint(settings.fingerprint())
@@ -254,7 +267,9 @@ def scan_arr(settings: Settings, db: Database, client_factory=ArrClient) -> int:
         try:
             with client_factory(provider, getattr(settings, provider)) as client:
                 files = client.catalog()
+                skipped = getattr(client, "skipped", [])
             db.replace_catalog(provider, [file.record() for file in files], settings.discovery_fingerprint())
+            db.notice(f"{provider}-unmonitored", skipped_message(provider, skipped))
         except Exception as error:
             message = f"{provider.title()} library sync failed ({type(error).__name__}). Check its URL, API key, and path mappings."
             db.sync_failed(provider, message)

@@ -662,8 +662,22 @@ def process(
                 and before["matched_token_ratio"] < 0.5
             )
             if needs_alternative and settings.bazarr.url and settings.providers():
-                from .bazarr import try_alternative
+                from .bazarr import remove_rejected_download, try_alternative
 
+                if current(job, settings):
+                    removed = [
+                        c["path"].name
+                        for c in candidates
+                        if c["kind"] == "external"
+                        and c["audit"]["decision"] in UNUSABLE
+                        and remove_rejected_download(directory, media, c["path"], c["audit"]["reason"])
+                    ]
+                    if removed:
+                        # The remaining files are the input now, so this is not a change to
+                        # audit again.
+                        report["removed_downloads"] = removed
+                        job["signature"] = signature(media, source_subtitle(media, settings), settings)
+                        db.update(job["id"], signature=job["signature"])
                 db.update(job["id"], stage="Searching Bazarr alternatives before generation")
                 report["bazarr"] = try_alternative(settings, db, media, directory, job["id"])
                 atomic_write(directory / "reports" / f"{job['id']}.json", json.dumps(report, indent=2))
@@ -685,7 +699,12 @@ def process(
                 # fresh subtitle costs nothing beyond what proving that spent, and
                 # parking the episode would throw the transcript away. The rejected
                 # sidecar is left on disk exactly as it was; Crowbarr publishes beside it.
-                if selected["kind"] == "external" and settings.bazarr.url and settings.providers():
+                if (
+                    selected["kind"] == "external"
+                    and selected["path"].exists()
+                    and settings.bazarr.url
+                    and settings.providers()
+                ):
                     from .bazarr import reject_source
 
                     report["rejected_source_hash"] = reject_source(
