@@ -291,6 +291,15 @@ def _audit_source(cues, words, duration, windows, indices=None):
     return result
 
 
+def _writable(words: list[Word], settings: Settings) -> list[Word]:
+    """Words fit to put on screen.
+
+    With the voice filter off the model also guesses at noise. Recognition scores those
+    stretches zero, and they are left out of a subtitle written from the transcript.
+    """
+    return [w for w in words if w.probability > 0] if settings.high_accuracy else words
+
+
 def _recognized_words(
     media: Path,
     audio: Path,
@@ -550,7 +559,7 @@ def process(
         if cache_transcript:
             words, transcription_issues, transcript_cache_hit = _recognized_words(
                 media, audio, settings, directory, cache, transcriber, windows=windows,
-                speech_filter=not (settings.high_accuracy and candidates and not windows),
+                speech_filter=not (settings.high_accuracy and not windows),
             )
             # Say so plainly: a reused transcript finishes in seconds, and that speed
             # must not be mistaken for what a file takes the first time.
@@ -627,7 +636,9 @@ def process(
         selected = max(candidates, key=candidate_rank) if candidates else None
         original = selected["cues"] if selected else []
         db.update(job["id"], stage="Matching authored subtitles")
-        passages, report = match_passages(original, words, settings.min_match_ratio)
+        passages, report = match_passages(
+            original, words if original else _writable(words, settings), settings.min_match_ratio
+        )
         if windows and selected:
             report["matched_token_ratio"] = selected["audit"]["matched_token_ratio"]
         report.update(
@@ -712,16 +723,8 @@ def process(
                     )
                 report["replaced_source"] = selected["label"]
                 db.update(job["id"], stage="Generating a fresh subtitle for mismatched content")
-                if settings.high_accuracy:
-                    # Only the audit is proven with the filter off. A subtitle people read
-                    # is still written from the filtered transcript.
-                    db.update(job["id"], stage="Recognizing speech for a fresh subtitle")
-                    if cache_transcript:
-                        words, *_ = _recognized_words(media, audio, settings, directory, cache, transcriber)
-                    else:
-                        words, _ = transcriber(audio, settings, cache)
                 original, selected = [], None
-                passages, rewritten = match_passages(original, words, settings.min_match_ratio)
+                passages, rewritten = match_passages(original, _writable(words, settings), settings.min_match_ratio)
                 report.update(rewritten, mode="generated")
             elif before["decision"] == "pass" or not _worth_retiming(report):
                 # A verdict decides whether the timing needs replacing, not whether it
