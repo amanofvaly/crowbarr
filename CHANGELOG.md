@@ -96,6 +96,10 @@ release with split versioning requeues nothing.
 `APPLICATION_VERSION`. Identifies a published release. Changing it alone never
 re-audits anything.
 
+### 0.4.20
+
+- With High Accuracy on, subtitles Crowbarr writes now come from the transcript made with the voice filter off, so they miss fewer lines. Subtitles already written are not redone.
+
 ### 0.4.19
 
 - Bazarr alternatives are no longer downloaded more than once each. Repeats used up the attempt limit and led to generated subtitles while other alternatives were left untried.
